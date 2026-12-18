@@ -247,7 +247,60 @@ Todas las rutas responden el carrito completo: `{ id, items, total, cantidad_art
 
 ## Despliegue
 
-`comprasegura-api.yml` es el pipeline de GitLab CI: corre las pruebas en `main` y `dev`, y en `main` despliega con `docker-compose.prod.yml`. La primera vez hay que crear el `.env` en el servidor a partir de `.env.production.example`.
+La imagen de producción se construye solo con el Dockerfile y responde HTTP por sí misma (Nginx + PHP-FPM + worker de la cola en un contenedor, con supervisord):
+
+```bash
+docker build -f docker/php/Dockerfile --target production -t comprasegura/api .
+docker run -p 8002:80 -e APP_KEY=... -e DB_HOST=... (resto de variables) comprasegura/api
+```
+
+Al arrancar, el contenedor ([docker/produccion/arranque.sh](docker/produccion/arranque.sh)):
+
+1. Revisa que estén las variables obligatorias; si falta alguna, se detiene y dice cuál.
+2. Arma la caché de configuración, rutas y vistas (`php artisan optimize`).
+3. Aplica las migraciones (`migrate --force`), con reintentos mientras la base termina de arrancar.
+4. Levanta Nginx, PHP-FPM y la cola.
+
+El chequeo de salud de Docker (`HEALTHCHECK`) consulta `/up`. Los logs de Laravel, Nginx y la cola salen en la salida del contenedor (`docker logs`).
+
+### Servicios que necesita
+
+| Servicio | ¿Obligatorio? | Variables |
+|---|---|---|
+| PostgreSQL 18 | Sí | `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` |
+| MongoDB 8 (bitácora) | Sí: las migraciones crean su colección | `MONGODB_URI`, `MONGODB_DATABASE` |
+| Redis 8 (caché) | Recomendado | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `CACHE_STORE=failover`. Si la plataforma no da Redis, usar `CACHE_STORE=database`: con `failover` y sin Redis cada uso de la caché espera unos segundos antes de caer a PostgreSQL |
+| SMTP (Gmail) | Para enviar correos | `MAIL_MAILER=smtp`, `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS` |
+
+Además necesita **almacenamiento persistente montado en `/var/www/html/storage/app/public`** (las imágenes de los productos). La imagen lo declara como `VOLUME`; si la plataforma no monta uno persistente, las imágenes se pierden al recrear el contenedor.
+
+### Variables de entorno
+
+Obligatorias (sin ellas el contenedor no arranca): `APP_KEY`, `APP_URL`, `DB_HOST`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `MONGODB_URI`.
+
+| Variable | Valor por defecto en la imagen | Para qué |
+|---|---|---|
+| `APP_KEY` | — | Clave de cifrado. Se genera una vez con `php artisan key:generate --show` y no se cambia |
+| `APP_URL` | — | URL pública de la API, sin `/api/v1` (las URLs de las imágenes se arman con ella) |
+| `FRONTEND_URL` | — | URL pública de la tienda (los correos enlazan ahí) |
+| `CORS_ALLOWED_ORIGINS` | `*` | Orígenes que pueden llamar a la API desde el navegador. En producción, el de la web (por ejemplo `https://tienda.ejemplo.com`); varios separados por coma |
+| `TRUSTED_PROXIES` | `*` | En quién confiar para saber la IP real y si la conexión es HTTPS. `*` = quien conecta directo al contenedor (el proxy del servidor). Solo es seguro si el contenedor no se expone a internet sin el proxy |
+| `PORT` | `80` | Puerto en el que escucha el contenedor |
+| `EJECUTAR_MIGRACIONES` | `true` | `false` para aplicar las migraciones a mano |
+| `EJECUTAR_COLA` | `true` | `false` si la cola corre en otro contenedor (misma imagen, comando `cola`) |
+| `LOG_LEVEL` | `info` | Nivel mínimo de los logs |
+| `SANCTUM_EXPIRATION` | — | Minutos de vigencia del token de sesión |
+| `PASARELA_PAGO`, `PASARELA_SIMULADA_LIMITE_RECHAZO` | — | Pasarela de pago (ver `config/pagos.php`) |
+
+La lista completa, con ejemplos, está en `.env.production.example`. En el servidor los secretos van como variables de la plataforma; el `.env` nunca se sube al repositorio ni entra a la imagen.
+
+**Primer administrador:** después del primer despliegue, registra una cuenta normal desde la tienda y conviértela con `php artisan usuarios:superadmin correo@ejemplo.com` dentro del contenedor (`docker exec -it <contenedor> php artisan ...`).
+
+### Con docker-compose
+
+`docker-compose.prod.yml` levanta lo mismo con PostgreSQL, MongoDB y Redis incluidos, usando la misma imagen; sirve como referencia y para probar en local exactamente lo que corre en producción. Lee las variables del `.env` de la carpeta (a partir de `.env.production.example`).
+
+`comprasegura-api.yml` es el pipeline de GitLab CI anterior: corre las pruebas en `main` y `dev`, y en `main` despliega con `docker-compose.prod.yml`.
 
 ### Qué se conserva al desplegar
 

@@ -31,5 +31,6 @@ deploy_api:
     - cd "$DEPLOY_PATH"
     - test -f .env || (echo "Falta $DEPLOY_PATH/.env -- copia .env.production.example a .env y llenalo a mano (solo la primera vez)" && exit 1)
     - docker compose -f docker-compose.prod.yml build
-    - docker compose -f docker-compose.prod.yml up -d
-    - docker compose -f docker-compose.prod.yml exec -T app php artisan migrate --force
+    # --remove-orphans quita los contenedores que ya no existen en el compose (queue y webserver)
+    - docker compose -f docker-compose.prod.yml up -d --remove-orphans
+    # Las migraciones las aplica el contenedor al arrancar (docker/produccion/arranque.sh)
