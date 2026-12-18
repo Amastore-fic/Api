@@ -248,3 +248,28 @@ Todas las rutas responden el carrito completo: `{ id, items, total, cantidad_art
 ## Despliegue
 
 `comprasegura-api.yml` es el pipeline de GitLab CI: corre las pruebas en `main` y `dev`, y en `main` despliega con `docker-compose.prod.yml`. La primera vez hay que crear el `.env` en el servidor a partir de `.env.production.example`.
+
+### Qué se conserva al desplegar
+
+Los contenedores se tiran y se vuelven a crear en cada despliegue; los datos no viven en ellos sino en volúmenes de Docker, que sobreviven a `build` y `up -d`:
+
+| Volumen | Qué guarda |
+|---|---|
+| `comprasegura-postgres` | Base principal: usuarios, productos, carritos, pedidos, etc. |
+| `comprasegura-mongo` | Bitácora |
+| `app-storage` | Imágenes que suben los vendedores (`storage/app/public`). Nginx las sirve en `/storage/...` directo desde el volumen |
+
+Para no perderlos:
+
+- **Nunca** correr en el servidor `docker compose down -v`, `docker volume prune` ni `php artisan migrate:fresh`: borran los volúmenes o la base.
+- No correr `db:seed` en producción: los seeders son datos de prueba.
+- Una migración que ya está en `main` no se edita: cualquier cambio a una tabla va en una migración nueva. Así `migrate --force` solo agrega lo que falta y no toca lo que ya existe.
+
+Respaldo manual antes de un cambio grande (desde la carpeta del proyecto en el servidor):
+
+```bash
+docker compose -f docker-compose.prod.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > respaldo-$(date +%F).sql
+docker run --rm -v comprasegura_app-storage:/datos -v "$PWD":/respaldo alpine tar czf /respaldo/imagenes-$(date +%F).tar.gz -C /datos .
+```
+
+En desarrollo las imágenes quedan en `storage/app/public/productos/` de cada quien (git las ignora), así que cada integrante solo ve las que subió en su equipo.
