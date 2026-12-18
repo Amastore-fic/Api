@@ -32,6 +32,12 @@ storage/framework/testing/*
 bootstrap/cache/*.php
 public/storage
 
+# Archivos subidos: en produccion viven en el volumen app-storage, no en la imagen
+storage/app/public/*
+!storage/app/public/.gitignore
+storage/app/private/*
+!storage/app/private/.gitignore
+
 # Pruebas
 .phpunit.result.cache
 .phpunit.cache/
