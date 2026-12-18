@@ -19,6 +19,17 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'rol' => VerificarRol::class,
         ]);
+
+        // Detras del proxy con HTTPS del servidor: sin esto Laravel cree que todo llega
+        // por http y con la IP del proxy. TRUSTED_PROXIES="*" confia en quien conecta
+        // directo al contenedor (el proxy); tambien acepta una lista de IPs separadas por
+        // coma. Vacia (desarrollo) no confia en nadie.
+        $proxies = env('TRUSTED_PROXIES');
+        if (is_string($proxies) && $proxies !== '') {
+            $middleware->trustProxies(
+                at: $proxies === '*' ? '*' : array_map('trim', explode(',', $proxies)),
+            );
+        }
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
